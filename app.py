@@ -184,12 +184,13 @@ with st.sidebar:
     st.markdown("---")
 
     st.subheader("🔍 Search & Region Filter")
-    region_options = ["All APCRDA Region"] + sorted(parcels_gdf["region_node"].dropna().unique().tolist())
+    region_options = sorted(parcels_gdf["region_node"].dropna().unique().tolist()) + ["All APCRDA Region"]
+    default_region_idx = region_options.index("Nelapadu (LPS Unit-18)") if "Nelapadu (LPS Unit-18)" in region_options else 0
     region_filter = st.selectbox(
         "APCRDA Region / LPS Node:",
         options=region_options,
-        index=0,
-        help="Choose 'All APCRDA Region' for the entire Amaravati-Vijayawada-Guntur corridor, or focus on one LPS node."
+        index=default_region_idx,
+        help="Focus on Nelapadu or any APCRDA LPS node to view plots and distances, or choose 'All APCRDA Region'."
     )
 
     search_q = st.text_input(
@@ -414,8 +415,8 @@ with tab_map:
                     tooltip=f"{row['plot_no']} | {row.get('region_node', '')} | {row['computed_sqyds']} Sq.Yds"
                 ).add_to(m)
 
-                # Show boundary foot edge markers when zoomed to a region/search or <= 40 parcels
-                if show_boundary_labels and (len(filtered_parcels) <= 40 or is_sel):
+                # Always show boundary foot edge distances on all visible plots when enabled
+                if show_boundary_labels:
                     coords = list(row["geometry"].exterior.coords)
                     utm_c = list(parcels_utm.loc[idx, "geometry"].exterior.coords)
                     for e_i in range(len(coords) - 1):
