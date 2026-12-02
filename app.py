@@ -89,12 +89,13 @@ st.markdown(f"""
     .kpi-val {{ font-size: 24px; font-weight: bold; color: #0F172A; }}
     .kpi-lbl {{ font-size: 11px; color: #64748B; text-transform: uppercase; font-weight: 600; }}
     
-    /* Times New Roman Italic Typography with High-Contrast Purple Background for Boundary & Direction Cards */
+    /* Bold, High-Contrast Multi-Color Typography for Boundary & Direction Cards */
     .boundary-box {{
         font-family: "Times New Roman", Times, serif;
-        font-style: italic;
+        font-style: normal;
+        font-weight: 600;
         font-size: 15px;
-        line-height: 1.7;
+        line-height: 1.75;
         color: {DIR_THEME['text_color']};
         background: {DIR_THEME['background_css']};
         border: 1px solid {DIR_THEME['border_outer']};
@@ -103,15 +104,19 @@ st.markdown(f"""
         padding: 14px 18px;
         margin-top: 10px;
         margin-bottom: 12px;
-        box-shadow: 0 4px 12px rgba(59, 7, 100, 0.35);
+        box-shadow: 0 3px 10px rgba(2, 132, 199, 0.15);
     }}
-    .boundary-box b, .boundary-box i {{
-        color: {DIR_THEME['text_color']};
+    .boundary-box b {{
+        font-weight: 800;
     }}
+    .dir-n {{ color: {DIR_THEME.get('north_color', '#0369A1')}; }}
+    .dir-s {{ color: {DIR_THEME.get('south_color', '#BE123C')}; }}
+    .dir-e {{ color: {DIR_THEME.get('east_color', '#047857')}; }}
+    .dir-w {{ color: {DIR_THEME.get('west_color', '#B45309')}; }}
     .direction-title {{
         font-family: "Times New Roman", Times, serif;
         font-style: normal;
-        font-weight: bold;
+        font-weight: 800;
         color: {DIR_THEME['title_color']};
         text-decoration: underline;
     }}
@@ -382,21 +387,21 @@ with tab_map:
                 w_b = strip_direction_prefix(row.get("west_boundary", row.get("west_hadulu", "N/A")))
 
                 popup_content = f"""
-                <div style="font-family:'Times New Roman', Times, serif; width:295px; font-size:13px; line-height:1.45;">
-                    <h4 style="margin:0; font-family:'Times New Roman', Times, serif; color:#4C1D95; font-weight:bold;">Plot: {row['plot_no']} ({row.get('region_node', '')})</h4>
-                    <i><b>Revenue Sy.No:</b> {row['survey_no']} | <b>Khata No:</b> {row['khata_no']}</i><br/>
-                    <i><b>Owner:</b> {row['owner_name']}</i><br/>
-                    <i><b>Zoning:</b> {row['zone']}</i><br/>
+                <div style="font-family:'Times New Roman', Times, serif; font-style:normal; width:295px; font-size:13px; line-height:1.5; color:#0F172A;">
+                    <h4 style="margin:0; font-family:'Times New Roman', Times, serif; color:#0369A1; font-weight:800;">Plot: {row['plot_no']} ({row.get('region_node', '')})</h4>
+                    <span><b>Revenue Sy.No:</b> <b>{row['survey_no']}</b> | <b>Khata No:</b> <b>{row['khata_no']}</b></span><br/>
+                    <span><b>Owner:</b> {row['owner_name']}</span><br/>
+                    <span><b>Zoning:</b> {row['zone']}</span><br/>
                     <hr style="margin:4px 0; border:0.5px solid #CBD5E1;"/>
-                    <i><b>GIS Measured Area:</b> {row['computed_sqyds']} Sq.Yds ({row['perimeter_ft']} ft perimeter)</i><br/>
-                    <i><b>Sanctioned:</b> {row['sanctioned_floors']} | <b>Actual (3DGS):</b> {row['actual_floors']}</i><br/>
-                    <i><b>Total Tax Demand:</b> ₹{row['total_tax_demand_inr']:,.2f}</i><br/>
-                    <div style="margin-top:6px; padding:8px 10px; background:{DIR_THEME['solid_background']}; color:{DIR_THEME['text_color']}; border:1px solid {DIR_THEME['border_outer']}; border-left:4px solid {DIR_THEME['border_accent']}; border-radius:6px;">
-                        <b style="font-style:normal; color:{DIR_THEME['title_color']};">🧭 Four-Side Legal Boundaries & Directions:</b><br/>
-                        <i>• <b>North Direction [N 0°]:</b> {n_b}</i><br/>
-                        <i>• <b>South Direction [S 180°]:</b> {s_b}</i><br/>
-                        <i>• <b>East Direction [E 90°]:</b> {e_b}</i><br/>
-                        <i>• <b>West Direction [W 270°]:</b> {w_b}</i>
+                    <span><b>GIS Measured Area:</b> <b>{row['computed_sqyds']} Sq.Yds</b> (<b>{row['perimeter_ft']} ft</b> perimeter)</span><br/>
+                    <span><b>Sanctioned:</b> <b>{row['sanctioned_floors']}</b> | <b>Actual (3DGS):</b> <b>{row['actual_floors']}</b></span><br/>
+                    <span><b>Total Tax Demand:</b> <b>₹{row['total_tax_demand_inr']:,.2f}</b></span><br/>
+                    <div style="margin-top:6px; padding:8px 10px; background:{DIR_THEME['solid_background']}; color:{DIR_THEME['text_color']}; border:1px solid {DIR_THEME['border_outer']}; border-left:4px solid {DIR_THEME['border_accent']}; border-radius:6px; font-weight:600;">
+                        <b style="color:{DIR_THEME['title_color']};">🧭 Four-Side Legal Boundaries & Directions:</b><br/>
+                        <span style="color:{DIR_THEME.get('north_color', '#0369A1')};">• <b>North Direction [N 0°]:</b></span> <b>{n_b}</b><br/>
+                        <span style="color:{DIR_THEME.get('south_color', '#BE123C')};">• <b>South Direction [S 180°]:</b></span> <b>{s_b}</b><br/>
+                        <span style="color:{DIR_THEME.get('east_color', '#047857')};">• <b>East Direction [E 90°]:</b></span> <b>{e_b}</b><br/>
+                        <span style="color:{DIR_THEME.get('west_color', '#B45309')};">• <b>West Direction [W 270°]:</b></span> <b>{w_b}</b>
                     </div>
                 </div>
                 """
@@ -415,8 +420,17 @@ with tab_map:
                     tooltip=f"{row['plot_no']} | {row.get('region_node', '')} | {row['computed_sqyds']} Sq.Yds"
                 ).add_to(m)
 
-                # Always show boundary foot edge distances on all visible plots when enabled
+                # Always show bold, color-coded boundary foot edge distances on visible plots
                 if show_boundary_labels:
+                    if is_sel:
+                        b_bg, b_fg, b_bd = "#E0F2FE", "#0C4A6E", "#0284C7"
+                    elif tier == "RED_CRITICAL_DEVIATION":
+                        b_bg, b_fg, b_bd = "#FEE2E2", "#991B1B", "#EF4444"
+                    elif tier == "YELLOW_MODERATE_DEVIATION":
+                        b_bg, b_fg, b_bd = "#FEF3C7", "#92400E", "#F59E0B"
+                    else:
+                        b_bg, b_fg, b_bd = "#DCFCE7", "#14532D", "#16A34A"
+
                     coords = list(row["geometry"].exterior.coords)
                     utm_c = list(parcels_utm.loc[idx, "geometry"].exterior.coords)
                     for e_i in range(len(coords) - 1):
@@ -426,7 +440,7 @@ with tab_map:
                         folium.Marker(
                             [mid_y, mid_x],
                             icon=folium.DivIcon(
-                                html=f'<div style="font-family:\'Times New Roman\', Times, serif; font-style:italic; font-size:10px; font-weight:bold; color:{DIR_THEME["text_color"]}; background:{DIR_THEME["badge_background"]}; padding:1px 5px; border-radius:4px; border:0.8px solid {DIR_THEME["badge_border"]}; white-space:nowrap;">{edge_ft:.1f} ft</div>'
+                                html=f'<div style="font-family:\'Times New Roman\', Times, serif; font-style:normal; font-size:11px; font-weight:800; color:{b_fg}; background:{b_bg}; padding:1px 6px; border-radius:4px; border:1px solid {b_bd}; box-shadow:0 1px 3px rgba(0,0,0,0.25); white-space:nowrap;">{edge_ft:.1f} ft</div>'
                             )
                         ).add_to(m)
 
@@ -531,10 +545,10 @@ with tab_inspector:
         st.markdown(f"""
         <div class="boundary-box">
             <span class="direction-title">Compass Directional Boundaries:</span><br/>
-            <b>⬆️ North Direction [N 0°]:</b> <i>{n_bound}</i><br/>
-            <b>⬇️ South Direction [S 180°]:</b> <i>{s_bound}</i><br/>
-            <b>➡️ East Direction [E 90°]:</b> <i>{e_bound}</i><br/>
-            <b>⬅️ West Direction [W 270°]:</b> <i>{w_bound}</i>
+            <b class="dir-n">⬆️ North Direction [N 0°]:</b> <b>{n_bound}</b><br/>
+            <b class="dir-s">⬇️ South Direction [S 180°]:</b> <b>{s_bound}</b><br/>
+            <b class="dir-e">➡️ East Direction [E 90°]:</b> <b>{e_bound}</b><br/>
+            <b class="dir-w">⬅️ West Direction [W 270°]:</b> <b>{w_bound}</b>
         </div>
         """, unsafe_allow_html=True)
         st.markdown(f"**Fencing / Boundary Status:** `{rec['fencing_status']}`")
