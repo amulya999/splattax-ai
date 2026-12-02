@@ -3,7 +3,9 @@ SplatTax AI (APCRDA Edition) - Unified 3D Geospatial Revenue & Property Intellig
 Cleaned up warnings; Times New Roman Italic typography for Directional Legal Boundaries.
 """
 
+import json
 import math
+import re
 from pathlib import Path
 
 import streamlit as st
@@ -13,47 +15,108 @@ import plotly.express as px
 import plotly.graph_objects as go
 import folium
 
+ROOT_DIR = Path(__file__).resolve().parent
+ICON_CONFIG_FILE = ROOT_DIR / "app_icon.json"
+
+DEFAULT_APP_CONFIG = {
+    "app_name": "SplatTax AI",
+    "page_title": "SplatTax AI | APCRDA 3D Geospatial Revenue Platform",
+    "subtitle": "APCRDA Unit-18 (Nelapadu), Amaravati",
+    "main_icon": {
+        "name": "penguin",
+        "emoji": "🐧",
+        "svg": "",
+    },
+    "directions_theme": {
+        "background_css": "linear-gradient(135deg, #3B0764 0%, #581C87 100%)",
+        "solid_background": "#4C1D95",
+        "border_accent": "#C084FC",
+        "border_outer": "#7E22CE",
+        "title_color": "#E9D5FF",
+        "text_color": "#FFFFFF",
+        "badge_background": "rgba(76, 29, 149, 0.92)",
+        "badge_border": "#C084FC",
+    },
+}
+
+
+def load_app_config() -> dict:
+    """Load main penguin icon and directions theme settings from app_icon.json."""
+    if ICON_CONFIG_FILE.exists():
+        try:
+            with open(ICON_CONFIG_FILE, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            return {
+                **DEFAULT_APP_CONFIG,
+                **cfg,
+                "main_icon": {**DEFAULT_APP_CONFIG["main_icon"], **cfg.get("main_icon", {})},
+                "directions_theme": {**DEFAULT_APP_CONFIG["directions_theme"], **cfg.get("directions_theme", {})},
+            }
+        except Exception:
+            pass
+    return DEFAULT_APP_CONFIG
+
+
+def strip_direction_prefix(value: str) -> str:
+    """Remove redundant cardinal direction prefixes already stored in GeoJSON fields."""
+    return re.sub(
+        r"^(North|South|East|West)(\s+Direction)?\s*(\[[NSEW]\s*\d+°\])?\s*:\s*",
+        "",
+        str(value),
+        flags=re.IGNORECASE,
+    )
+
+
+APP_CONFIG = load_app_config()
+MAIN_ICON_EMOJI = APP_CONFIG["main_icon"]["emoji"]
+MAIN_ICON_SVG = APP_CONFIG["main_icon"].get("svg", "")
+DIR_THEME = APP_CONFIG["directions_theme"]
+
 st.set_page_config(
-    page_title="SplatTax AI | APCRDA 3D Geospatial Revenue Platform",
-    page_icon="🏛️",
+    page_title=f"{MAIN_ICON_EMOJI} {APP_CONFIG['page_title']}",
+    page_icon=MAIN_ICON_EMOJI,
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# Custom Styling with Times New Roman Italic for Legal Boundaries
-st.markdown("""
+# Custom Styling with Times New Roman Italic and Purple Theme for Legal Boundaries
+st.markdown(f"""
 <style>
-    .main-title { font-size: 26px; font-weight: 800; color: #1E3A8A; margin-bottom: 2px; }
-    .sub-title { font-size: 13px; color: #475569; margin-bottom: 16px; }
-    .kpi-card { background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px; text-align: center; }
-    .kpi-val { font-size: 24px; font-weight: bold; color: #0F172A; }
-    .kpi-lbl { font-size: 11px; color: #64748B; text-transform: uppercase; font-weight: 600; }
+    .main-title {{ font-size: 26px; font-weight: 800; color: #60A5FA; margin-bottom: 2px; }}
+    .sub-title {{ font-size: 13px; color: #94A3B8; margin-bottom: 16px; }}
+    .kpi-card {{ background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px; text-align: center; }}
+    .kpi-val {{ font-size: 24px; font-weight: bold; color: #0F172A; }}
+    .kpi-lbl {{ font-size: 11px; color: #64748B; text-transform: uppercase; font-weight: 600; }}
     
-    /* Times New Roman Italic Typography for Boundary & Direction Cards */
-    .boundary-box {
+    /* Times New Roman Italic Typography with High-Contrast Purple Background for Boundary & Direction Cards */
+    .boundary-box {{
         font-family: "Times New Roman", Times, serif;
         font-style: italic;
         font-size: 15px;
-        line-height: 1.6;
-        background-color: #F8FAFC;
-        border-left: 5px solid #1E3A8A;
-        border-radius: 6px;
+        line-height: 1.7;
+        color: {DIR_THEME['text_color']};
+        background: {DIR_THEME['background_css']};
+        border: 1px solid {DIR_THEME['border_outer']};
+        border-left: 5px solid {DIR_THEME['border_accent']};
+        border-radius: 8px;
         padding: 14px 18px;
         margin-top: 10px;
         margin-bottom: 12px;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-    }
-    .direction-title {
+        box-shadow: 0 4px 12px rgba(59, 7, 100, 0.35);
+    }}
+    .boundary-box b, .boundary-box i {{
+        color: {DIR_THEME['text_color']};
+    }}
+    .direction-title {{
         font-family: "Times New Roman", Times, serif;
         font-style: normal;
         font-weight: bold;
-        color: #1E3A8A;
+        color: {DIR_THEME['title_color']};
         text-decoration: underline;
-    }
+    }}
 </style>
 """, unsafe_allow_html=True)
 
-ROOT_DIR = Path(__file__).resolve().parent
 DATA_DIR = ROOT_DIR / "data" / "extracted_features"
 MASTER_FILE = DATA_DIR / "apcrda_tax_assessment_master.geojson"
 BLDS_FILE = DATA_DIR / "real_building_footprints.geojson"
@@ -104,9 +167,10 @@ parcels_gdf["perimeter_ft"] = (parcels_utm.geometry.length * 3.28084).round(1)
 # SIDEBAR CONTROLS
 # ==============================================================================
 with st.sidebar:
-    st.image("https://upload.wikimedia.org/wikipedia/commons/thumb/f/fa/Seal_of_Andhra_Pradesh.svg/300px-Seal_of_Andhra_Pradesh.svg.png", width=75)
-    st.title("🏛️ SplatTax AI")
-    st.caption("APCRDA Unit-18 (Nelapadu), Amaravati")
+    if MAIN_ICON_SVG:
+        st.image(MAIN_ICON_SVG, width=78, alt="SplatTax AI Penguin Main Icon")
+    st.title(f"{MAIN_ICON_EMOJI} {APP_CONFIG['app_name']}")
+    st.caption(APP_CONFIG["subtitle"])
     st.markdown("---")
 
     st.subheader("🔍 Search & Filter")
@@ -223,14 +287,14 @@ with tab_map:
                 tier = row["compliance_tier"]
                 c = "#00F5D4" if is_sel else ("#EF4444" if tier == "RED_CRITICAL_DEVIATION" else ("#F59E0B" if tier == "YELLOW_MODERATE_DEVIATION" else "#10B981"))
 
-                n_b = row.get("north_boundary", row.get("north_hadulu", "N/A"))
-                s_b = row.get("south_boundary", row.get("south_hadulu", "N/A"))
-                e_b = row.get("east_boundary", row.get("east_hadulu", "N/A"))
-                w_b = row.get("west_boundary", row.get("west_hadulu", "N/A"))
+                n_b = strip_direction_prefix(row.get("north_boundary", row.get("north_hadulu", "N/A")))
+                s_b = strip_direction_prefix(row.get("south_boundary", row.get("south_hadulu", "N/A")))
+                e_b = strip_direction_prefix(row.get("east_boundary", row.get("east_hadulu", "N/A")))
+                w_b = strip_direction_prefix(row.get("west_boundary", row.get("west_hadulu", "N/A")))
 
                 popup_content = f"""
-                <div style="font-family:'Times New Roman', Times, serif; width:270px; font-size:13px; line-height:1.45;">
-                    <h4 style="margin:0; font-family:'Times New Roman', Times, serif; color:#1E3A8A; font-weight:bold;">Plot: {row['plot_no']}</h4>
+                <div style="font-family:'Times New Roman', Times, serif; width:290px; font-size:13px; line-height:1.45;">
+                    <h4 style="margin:0; font-family:'Times New Roman', Times, serif; color:#4C1D95; font-weight:bold;">Plot: {row['plot_no']}</h4>
                     <i><b>Revenue Sy.No:</b> {row['survey_no']} | <b>Khata No:</b> {row['khata_no']}</i><br/>
                     <i><b>Owner:</b> {row['owner_name']}</i><br/>
                     <i><b>Zoning:</b> {row['zone']}</i><br/>
@@ -238,12 +302,13 @@ with tab_map:
                     <i><b>GIS Measured Area:</b> {row['computed_sqyds']} Sq.Yds ({row['perimeter_ft']} ft perimeter)</i><br/>
                     <i><b>Sanctioned:</b> {row['sanctioned_floors']} | <b>Actual (3DGS):</b> {row['actual_floors']}</i><br/>
                     <i><b>Total Tax Demand:</b> ₹{row['total_tax_demand_inr']:,.2f}</i><br/>
-                    <hr style="margin:4px 0; border:0.5px solid #CBD5E1;"/>
-                    <b style="font-style:normal; color:#1E3A8A;">🧭 Four-Side Legal Boundaries & Directions:</b><br/>
-                    <i>• <b>North Direction (N):</b> {n_b}</i><br/>
-                    <i>• <b>South Direction (S):</b> {s_b}</i><br/>
-                    <i>• <b>East Direction (E):</b> {e_b}</i><br/>
-                    <i>• <b>West Direction (W):</b> {w_b}</i>
+                    <div style="margin-top:6px; padding:8px 10px; background:{DIR_THEME['solid_background']}; color:{DIR_THEME['text_color']}; border-left:4px solid {DIR_THEME['border_accent']}; border-radius:6px;">
+                        <b style="font-style:normal; color:{DIR_THEME['title_color']};">🧭 Four-Side Legal Boundaries & Directions:</b><br/>
+                        <i>• <b>North Direction [N 0°]:</b> {n_b}</i><br/>
+                        <i>• <b>South Direction [S 180°]:</b> {s_b}</i><br/>
+                        <i>• <b>East Direction [E 90°]:</b> {e_b}</i><br/>
+                        <i>• <b>West Direction [W 270°]:</b> {w_b}</i>
+                    </div>
                 </div>
                 """
 
@@ -257,7 +322,7 @@ with tab_map:
                         'dashArray': '4, 4',
                         'fillOpacity': 0.25 if sel else 0.12
                     },
-                    popup=folium.Popup(popup_content, max_width=320),
+                    popup=folium.Popup(popup_content, max_width=340),
                     tooltip=f"Plot {row['plot_no']} | {row['computed_sqyds']} Sq.Yds"
                 ).add_to(m)
 
@@ -271,7 +336,7 @@ with tab_map:
                         folium.Marker(
                             [mid_y, mid_x],
                             icon=folium.DivIcon(
-                                html=f'<div style="font-family:\'Times New Roman\', Times, serif; font-style:italic; font-size:10px; font-weight:bold; color:#FFFFFF; background:rgba(15,23,42,0.85); padding:1px 4px; border-radius:3px; border:0.5px solid #00F5D4; white-space:nowrap;">{edge_ft:.1f} ft</div>'
+                                html=f'<div style="font-family:\'Times New Roman\', Times, serif; font-style:italic; font-size:10px; font-weight:bold; color:{DIR_THEME["text_color"]}; background:{DIR_THEME["badge_background"]}; padding:1px 5px; border-radius:4px; border:0.8px solid {DIR_THEME["badge_border"]}; white-space:nowrap;">{edge_ft:.1f} ft</div>'
                             )
                         ).add_to(m)
 
@@ -288,7 +353,7 @@ with tab_map:
             ).add_to(m)
 
         folium.LayerControl().add_to(m)
-        st.components.v1.html(m._repr_html_(), height=600, scrolling=False)
+        st.iframe(m._repr_html_(), height=600, alt="SplatTax AI Nelapadu Cadastral Satellite Map")
 
     with col_map_r:
         st.subheader("Legend & Cadastral Guide")
@@ -346,10 +411,10 @@ with tab_inspector:
 
     st.markdown("---")
     st.markdown("##### 🧭 Official Four-Side Legal Boundaries & Directions")
-    n_bound = rec.get("north_boundary", rec.get("north_hadulu", "N/A"))
-    s_bound = rec.get("south_boundary", rec.get("south_hadulu", "N/A"))
-    e_bound = rec.get("east_boundary", rec.get("east_hadulu", "N/A"))
-    w_bound = rec.get("west_boundary", rec.get("west_hadulu", "N/A"))
+    n_bound = strip_direction_prefix(rec.get("north_boundary", rec.get("north_hadulu", "N/A")))
+    s_bound = strip_direction_prefix(rec.get("south_boundary", rec.get("south_hadulu", "N/A")))
+    e_bound = strip_direction_prefix(rec.get("east_boundary", rec.get("east_hadulu", "N/A")))
+    w_bound = strip_direction_prefix(rec.get("west_boundary", rec.get("west_hadulu", "N/A")))
 
     st.markdown(f"""
     <div class="boundary-box">

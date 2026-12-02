@@ -1,0 +1,21 @@
+{
+  "app_name": "SplatTax AI",
+  "page_title": "SplatTax AI | APCRDA 3D Geospatial Revenue Platform",
+  "subtitle": "APCRDA Unit-18 (Nelapadu), Amaravati",
+  "main_icon": {
+    "name": "penguin",
+    "emoji": "🐧",
+    "type": "svg",
+    "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'><circle cx='60' cy='60' r='56' fill='#3B0764' stroke='#A855F7' stroke-width='4'/><ellipse cx='60' cy='68' rx='28' ry='34' fill='#1E293B'/><ellipse cx='60' cy='72' rx='19' ry='26' fill='#F8FAFC'/><circle cx='60' cy='38' r='20' fill='#1E293B'/><ellipse cx='52' cy='37' rx='5' ry='6' fill='#FFFFFF'/><ellipse cx='68' cy='37' rx='5' ry='6' fill='#FFFFFF'/><circle cx='53' cy='37' r='2.5' fill='#0F172A'/><circle cx='67' cy='37' r='2.5' fill='#0F172A'/><polygon points='54,43 66,43 60,51' fill='#F59E0B'/><ellipse cx='32' cy='66' rx='7' ry='18' transform='rotate(18 32 66)' fill='#0F172A'/><ellipse cx='88' cy='66' rx='7' ry='18' transform='rotate(-18 88 66)' fill='#0F172A'/><ellipse cx='48' cy='101' rx='9' ry='4.5' fill='#F59E0B'/><ellipse cx='72' cy='101' rx='9' ry='4.5' fill='#F59E0B'/></svg>"
+  },
+  "directions_theme": {
+    "background_css": "linear-gradient(135deg, #3B0764 0%, #581C87 100%)",
+    "solid_background": "#4C1D95",
+    "border_accent": "#C084FC",
+    "border_outer": "#7E22CE",
+    "title_color": "#E9D5FF",
+    "text_color": "#FFFFFF",
+    "badge_background": "rgba(76, 29, 149, 0.92)",
+    "badge_border": "#C084FC"
+  }
+}
