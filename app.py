@@ -14,6 +14,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import folium
+from folium import plugins as folium_plugins
 
 ROOT_DIR = Path(__file__).resolve().parent
 ICON_CONFIG_FILE = ROOT_DIR / "app_icon.json"
@@ -137,6 +138,8 @@ def load_all_data():
     # Ensure all required columns exist with safe defaults
     defaults = {
         "vertical_violation_flag": False,
+        "region_node": "Nelapadu (LPS Unit-18)",
+        "mandal": "Thullur Mandal",
         "unauthorized_builtup_sqft": 0.0,
         "penalty_surcharge_inr": 0.0,
         "total_tax_demand_inr": 0.0,
@@ -162,6 +165,13 @@ parcels_gdf, blds_gdf, forecast_df = load_all_data()
 parcels_utm = parcels_gdf.to_crs(EPSG_UTM44N)
 parcels_gdf["computed_sqyds"] = (parcels_utm.geometry.area * 1.19599).round(1)
 parcels_gdf["perimeter_ft"] = (parcels_utm.geometry.length * 3.28084).round(1)
+_centroids_wgs84 = parcels_utm.geometry.centroid.to_crs(EPSG_WGS84)
+parcels_gdf["centroid_lat"] = _centroids_wgs84.y
+parcels_gdf["centroid_lon"] = _centroids_wgs84.x
+
+# Initialize map maximize/minimize state
+if "map_maximized" not in st.session_state:
+    st.session_state.map_maximized = False
 
 # ==============================================================================
 # SIDEBAR CONTROLS
@@ -173,11 +183,20 @@ with st.sidebar:
     st.caption(APP_CONFIG["subtitle"])
     st.markdown("---")
 
-    st.subheader("🔍 Search & Filter")
+    st.subheader("🔍 Search & Region Filter")
+    region_options = ["All APCRDA Region"] + sorted(parcels_gdf["region_node"].dropna().unique().tolist())
+    region_filter = st.selectbox(
+        "APCRDA Region / LPS Node:",
+        options=region_options,
+        index=0,
+        help="Choose 'All APCRDA Region' for the entire Amaravati-Vijayawada-Guntur corridor, or focus on one LPS node."
+    )
+
     search_q = st.text_input(
         "Search Plot No, Survey No, or Owner:",
-        value="U18-C2-101",
-        help="Try: U18-C2-101, U18-3A-101, 448, 112, or Muvva"
+        value="",
+        placeholder="e.g. U18-C2-101, VEL-U17, MNG, 448, Muvva",
+        help="Try: U18-C2-101, VEL-U17-101, VJA-HUB-101, GNT-HUB-101, or Muvva"
     )
 
     compliance_filter = st.multiselect(
@@ -199,25 +218,31 @@ with st.sidebar:
     show_parcels = st.checkbox("Show APCRDA Cadastral Boundaries", value=True)
     show_buildings = st.checkbox("Show 3D Assessed Buildings (3DGS)", value=True)
 
-    st.info("📜 **Legal Foundations**:\n• APCRDA Act 2014 (Sec 102/103)\n• Nelapadu_Plot_Numbers00.pdf\n• MeeBhoomi Revenue Records")
+    st.info("📜 **Legal Foundations**:\n• APCRDA Act 2014 (Sec 102/103)\n• APCRDA LPS Layouts (Unit 10–23)\n• MeeBhoomi Revenue Records")
 
 # Filtered set
 filtered_parcels = parcels_gdf[
     (parcels_gdf["compliance_tier"].isin(compliance_filter)) &
     (parcels_gdf["zone"].isin(zone_filter))
 ]
+if region_filter != "All APCRDA Region":
+    filtered_parcels = filtered_parcels[filtered_parcels["region_node"] == region_filter]
 
-selected = filtered_parcels[
-    filtered_parcels["plot_no"].str.contains(search_q, case=False, na=False) |
-    filtered_parcels["survey_no"].str.contains(search_q, case=False, na=False) |
-    filtered_parcels["owner_name"].str.contains(search_q, case=False, na=False)
-]
+if search_q.strip():
+    selected = filtered_parcels[
+        filtered_parcels["plot_no"].str.contains(search_q, case=False, na=False) |
+        filtered_parcels["survey_no"].str.contains(search_q, case=False, na=False) |
+        filtered_parcels["owner_name"].str.contains(search_q, case=False, na=False) |
+        filtered_parcels["region_node"].str.contains(search_q, case=False, na=False)
+    ]
+else:
+    selected = filtered_parcels.iloc[0:0]
 
 # ==============================================================================
 # MAIN PAGE HEADER & KPI SUMMARY
 # ==============================================================================
 st.markdown('<div class="main-title">SplatTax AI — 3D Geospatial Revenue & Property Intelligence Platform</div>', unsafe_allow_html=True)
-st.markdown('<div class="sub-title">Pilot: <b>Nelapadu (APCRDA LPS Unit-18), Amaravati</b> | Fusing 3D Gaussian Splatting, MeeBhoomi Records, and Cadastral Boundaries</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-title">Coverage: <b>Whole APCRDA Capital Region (Amaravati • Vijayawada • Guntur)</b> | Fusing 3D Gaussian Splatting, MeeBhoomi Records, and Cadastral Boundaries</div>', unsafe_allow_html=True)
 
 k1, k2, k3, k4 = st.columns(4)
 total_demand = filtered_parcels["total_tax_demand_inr"].sum()
@@ -248,17 +273,50 @@ tab_map, tab_inspector, tab_forecast, tab_blueprint = st.tabs([
 # TAB 1: SATELLITE WEBGIS & BOUNDARIES MAP
 # ------------------------------------------------------------------------------
 with tab_map:
-    col_map_l, col_map_r = st.columns([2.8, 1.2])
+    # Determine map center & active coordinates display
+    if not selected.empty:
+        c_lat = float(selected.iloc[0]["centroid_lat"])
+        c_lon = float(selected.iloc[0]["centroid_lon"])
+        zoom = 18
+        fit_target = None
+    elif not filtered_parcels.empty:
+        c_lat = float(filtered_parcels["centroid_lat"].mean())
+        c_lon = float(filtered_parcels["centroid_lon"].mean())
+        zoom = 16 if region_filter != "All APCRDA Region" else 11
+        minx, miny, maxx, maxy = filtered_parcels.total_bounds
+        fit_target = [[miny, minx], [maxy, maxx]]
+    else:
+        c_lat, c_lon, zoom = 16.4750, 80.5150, 11
+        fit_target = None
 
-    with col_map_l:
-        if not selected.empty:
-            c_lat = selected.iloc[0].geometry.centroid.y
-            c_lon = selected.iloc[0].geometry.centroid.x
-            zoom = 18
-        else:
-            c_lat, c_lon, zoom = 16.5103, 80.4806, 16
+    ctrl_l, ctrl_r = st.columns([3.3, 1.0], vertical_alignment="center")
+    with ctrl_l:
+        st.markdown(
+            f"""
+            <div style="background:{DIR_THEME['background_css']}; color:{DIR_THEME['text_color']}; border:1px solid {DIR_THEME['border_outer']}; border-left:4px solid {DIR_THEME['border_accent']}; padding:8px 14px; border-radius:8px; font-family:'Times New Roman', Times, serif; font-size:14px;">
+                <b style="color:{DIR_THEME['title_color']};">🧭 Active View:</b> <i>{region_filter}</i> &nbsp;|&nbsp;
+                <b style="color:{DIR_THEME['title_color']};">Parcels:</b> <i>{len(filtered_parcels)}</i> &nbsp;|&nbsp;
+                <b style="color:{DIR_THEME['title_color']};">Center Coordinates:</b> <i>{c_lat:.4f}° N, {c_lon:.4f}° E (EPSG:4326)</i>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with ctrl_r:
+        btn_label = "🗗 Minimize Map" if st.session_state.map_maximized else "⛶ Maximize Map"
+        if st.button(btn_label, key="toggle_map_size", width="stretch"):
+            st.session_state.map_maximized = not st.session_state.map_maximized
+            st.rerun()
 
+    def render_apcrda_map(map_height: int):
         m = folium.Map(location=[c_lat, c_lon], zoom_start=zoom, max_zoom=21, tiles=None)
+
+        # Native Leaflet Fullscreen Maximize / Minimize control inside map
+        folium_plugins.Fullscreen(
+            position="topleft",
+            title="Maximize Map (Fullscreen)",
+            title_cancel="Minimize Map (Exit Fullscreen)",
+            force_separate_button=True,
+        ).add_to(m)
 
         if show_satellite:
             folium.TileLayer(
@@ -271,6 +329,36 @@ with tab_map:
             ).add_to(m)
         else:
             folium.TileLayer("OpenStreetMap").add_to(m)
+
+        # Regional Overview Hubs when viewing All APCRDA Region
+        if not filtered_parcels.empty and region_filter == "All APCRDA Region" and not search_q.strip():
+            hub_group = folium.FeatureGroup(name="APCRDA Regional Hubs & LPS Nodes", show=True)
+            for reg_name, grp in filtered_parcels.groupby("region_node"):
+                h_lat = float(grp["centroid_lat"].mean())
+                h_lon = float(grp["centroid_lon"].mean())
+                h_demand = grp["total_tax_demand_inr"].sum()
+                h_red = int((grp["compliance_tier"] == "RED_CRITICAL_DEVIATION").sum())
+                hub_popup = (
+                    f"<div style='font-family:\"Times New Roman\", Times, serif; background:{DIR_THEME['solid_background']}; "
+                    f"color:{DIR_THEME['text_color']}; padding:8px 10px; border-radius:6px; border-left:4px solid {DIR_THEME['border_accent']}; width:230px;'>"
+                    f"<b style='color:{DIR_THEME['title_color']};'>{reg_name}</b><br/>"
+                    f"<i><b>Coordinates:</b> {h_lat:.4f}° N, {h_lon:.4f}° E</i><br/>"
+                    f"<i><b>Assessed Parcels:</b> {len(grp)} | <b>Violations:</b> {h_red}</i><br/>"
+                    f"<i><b>Tax Demand:</b> ₹{h_demand/1e5:.2f} L</i>"
+                    f"</div>"
+                )
+                folium.CircleMarker(
+                    location=[h_lat, h_lon],
+                    radius=10,
+                    color=DIR_THEME["border_accent"],
+                    weight=2.5,
+                    fill=True,
+                    fill_color=DIR_THEME["solid_background"],
+                    fill_opacity=0.85,
+                    tooltip=f"{reg_name} ({len(grp)} parcels | {h_lat:.4f}°N, {h_lon:.4f}°E)",
+                    popup=folium.Popup(hub_popup, max_width=260),
+                ).add_to(hub_group)
+            hub_group.add_to(m)
 
         if show_parcels:
             for idx, row in filtered_parcels.iterrows():
@@ -293,8 +381,8 @@ with tab_map:
                 w_b = strip_direction_prefix(row.get("west_boundary", row.get("west_hadulu", "N/A")))
 
                 popup_content = f"""
-                <div style="font-family:'Times New Roman', Times, serif; width:290px; font-size:13px; line-height:1.45;">
-                    <h4 style="margin:0; font-family:'Times New Roman', Times, serif; color:#4C1D95; font-weight:bold;">Plot: {row['plot_no']}</h4>
+                <div style="font-family:'Times New Roman', Times, serif; width:295px; font-size:13px; line-height:1.45;">
+                    <h4 style="margin:0; font-family:'Times New Roman', Times, serif; color:#4C1D95; font-weight:bold;">Plot: {row['plot_no']} ({row.get('region_node', '')})</h4>
                     <i><b>Revenue Sy.No:</b> {row['survey_no']} | <b>Khata No:</b> {row['khata_no']}</i><br/>
                     <i><b>Owner:</b> {row['owner_name']}</i><br/>
                     <i><b>Zoning:</b> {row['zone']}</i><br/>
@@ -302,7 +390,7 @@ with tab_map:
                     <i><b>GIS Measured Area:</b> {row['computed_sqyds']} Sq.Yds ({row['perimeter_ft']} ft perimeter)</i><br/>
                     <i><b>Sanctioned:</b> {row['sanctioned_floors']} | <b>Actual (3DGS):</b> {row['actual_floors']}</i><br/>
                     <i><b>Total Tax Demand:</b> ₹{row['total_tax_demand_inr']:,.2f}</i><br/>
-                    <div style="margin-top:6px; padding:8px 10px; background:{DIR_THEME['solid_background']}; color:{DIR_THEME['text_color']}; border-left:4px solid {DIR_THEME['border_accent']}; border-radius:6px;">
+                    <div style="margin-top:6px; padding:8px 10px; background:{DIR_THEME['solid_background']}; color:{DIR_THEME['text_color']}; border:1px solid {DIR_THEME['border_outer']}; border-left:4px solid {DIR_THEME['border_accent']}; border-radius:6px;">
                         <b style="font-style:normal; color:{DIR_THEME['title_color']};">🧭 Four-Side Legal Boundaries & Directions:</b><br/>
                         <i>• <b>North Direction [N 0°]:</b> {n_b}</i><br/>
                         <i>• <b>South Direction [S 180°]:</b> {s_b}</i><br/>
@@ -323,10 +411,11 @@ with tab_map:
                         'fillOpacity': 0.25 if sel else 0.12
                     },
                     popup=folium.Popup(popup_content, max_width=340),
-                    tooltip=f"Plot {row['plot_no']} | {row['computed_sqyds']} Sq.Yds"
+                    tooltip=f"{row['plot_no']} | {row.get('region_node', '')} | {row['computed_sqyds']} Sq.Yds"
                 ).add_to(m)
 
-                if show_boundary_labels:
+                # Show boundary foot edge markers when zoomed to a region/search or <= 40 parcels
+                if show_boundary_labels and (len(filtered_parcels) <= 40 or is_sel):
                     coords = list(row["geometry"].exterior.coords)
                     utm_c = list(parcels_utm.loc[idx, "geometry"].exterior.coords)
                     for e_i in range(len(coords) - 1):
@@ -352,25 +441,43 @@ with tab_map:
                 style_function=b_style
             ).add_to(m)
 
-        folium.LayerControl().add_to(m)
-        st.iframe(m._repr_html_(), height=600, alt="SplatTax AI Nelapadu Cadastral Satellite Map")
+        if fit_target is not None:
+            m.fit_bounds(fit_target, padding=(30, 30), max_zoom=17 if region_filter != "All APCRDA Region" else 12)
 
-    with col_map_r:
-        st.subheader("Legend & Cadastral Guide")
-        st.markdown("""
-        * 🔴 **Red (Critical Violation):**
-          * Constructed additional floors (e.g., G+4 vs permitted G+2).
-          * Physical compound wall encroaches onto road/boundary.
-        * 🟡 **Yellow (Moderate Deviation):**
-          * Rear or side setback encroachment (excess plinth).
-        * 🟢 **Green (Compliant):**
-          * Fully conforms to APCRDA bye-laws and registered boundaries.
-        * 🔷 **Blue (Lake 1049):**
-          * Natural waterbody buffer from official blueprint.
-        """)
-        st.markdown("---")
-        st.markdown("**Location:** Nelapadu, Thullur Mandal, Amaravati")
-        st.markdown("**CRS:** EPSG:4326 (WGS84) & EPSG:32644 (UTM 44N)")
+        folium.LayerControl().add_to(m)
+        st.iframe(m._repr_html_(), height=map_height, alt="SplatTax AI APCRDA Cadastral Satellite Map")
+
+    legend_markdown = """
+    * 🔴 **Red (Critical Violation):**
+      * Constructed additional floors (e.g., G+4 vs permitted G+2).
+      * Physical compound wall encroaches onto road/boundary.
+    * 🟡 **Yellow (Moderate Deviation):**
+      * Rear or side setback encroachment (excess plinth).
+    * 🟢 **Green (Compliant):**
+      * Fully conforms to APCRDA bye-laws and registered boundaries.
+    * 🔷 **Blue (Lake 1049):**
+      * Natural waterbody buffer from official blueprint.
+    * 🟣 **Lavender Hub Circles:**
+      * APCRDA LPS villages & urban growth nodes across Amaravati–Vijayawada–Guntur.
+    """
+
+    if st.session_state.map_maximized:
+        render_apcrda_map(map_height=820)
+        with st.expander("Legend & APCRDA Regional Cadastral Guide", expanded=False):
+            st.markdown(legend_markdown)
+            st.markdown("**Coverage:** Whole APCRDA Region (Amaravati, Vijayawada, Guntur)")
+            st.markdown("**CRS:** EPSG:4326 (WGS84) & EPSG:32644 (UTM 44N)")
+    else:
+        col_map_l, col_map_r = st.columns([2.8, 1.2])
+        with col_map_l:
+            render_apcrda_map(map_height=600)
+        with col_map_r:
+            st.subheader("Legend & Cadastral Guide")
+            st.markdown(legend_markdown)
+            st.markdown("---")
+            st.markdown(f"**Active Region:** {region_filter}")
+            st.markdown("**Jurisdiction:** APCRDA Capital Region (Guntur & NTR/Krishna)")
+            st.markdown("**CRS:** EPSG:4326 (WGS84) & EPSG:32644 (UTM 44N)")
 
 # ------------------------------------------------------------------------------
 # TAB 2: PLOT INSPECTOR
@@ -378,81 +485,85 @@ with tab_map:
 with tab_inspector:
     st.subheader("📋 APCRDA & MeeBhoomi Plot Inspector")
 
-    sel_plot_no = st.selectbox("Select Plot to Audit:", options=filtered_parcels["plot_no"].tolist())
-    rec = filtered_parcels[filtered_parcels["plot_no"] == sel_plot_no].iloc[0]
+    if filtered_parcels.empty:
+        st.warning("No parcels match the current filters. Adjust Compliance Status or APCRDA Region in the sidebar.")
+    else:
+        sel_plot_no = st.selectbox("Select Plot to Audit:", options=filtered_parcels["plot_no"].tolist())
+        rec = filtered_parcels[filtered_parcels["plot_no"] == sel_plot_no].iloc[0]
 
-    c_i1, c_i2, c_i3 = st.columns(3)
+        c_i1, c_i2, c_i3 = st.columns(3)
 
-    with c_i1:
-        st.markdown("##### 🏛️ Official Land Record")
-        st.write(f"**Plot Number:** `{rec['plot_no']}`")
-        st.write(f"**Revenue Survey No:** `{rec['survey_no']}` (Nelapadu)")
-        st.write(f"**MeeBhoomi Khata No:** `{rec['khata_no']}`")
-        st.write(f"**Pattadar / Owner:** **{rec['owner_name']}**")
-        st.write(f"**Master Plan Zone:** {rec['zone']}")
+        with c_i1:
+            st.markdown("##### 🏛️ Official Land Record")
+            st.write(f"**Plot Number:** `{rec['plot_no']}`")
+            st.write(f"**APCRDA Region / Node:** {rec.get('region_node', 'Nelapadu (LPS Unit-18)')}")
+            st.write(f"**Revenue Survey No:** `{rec['survey_no']}` ({rec.get('mandal', 'Thullur Mandal')})")
+            st.write(f"**MeeBhoomi Khata No:** `{rec['khata_no']}`")
+            st.write(f"**Pattadar / Owner:** **{rec['owner_name']}**")
+            st.write(f"**Master Plan Zone:** {rec['zone']}")
 
-    with c_i2:
-        st.markdown("##### 🛰️ 2D & 3D Volumetric Metrology")
-        st.write(f"**Sanctioned Floors:** {rec['sanctioned_floors']}")
-        is_violation = bool(rec.get('vertical_violation_flag', False))
-        st.write(f"**Actual Floors (3DGS):** :red[{rec['actual_floors']}]" if is_violation else f"**Actual Floors (3DGS):** {rec['actual_floors']}")
-        st.write(f"**Detected Roof Height:** {rec['estimated_height_m']} meters")
-        st.write(f"**Permitted Built-up:** {rec['sanctioned_builtup_sqft']:,.1f} sq ft")
-        st.write(f"**Actual Built-up:** {rec['actual_builtup_sqft']:,.1f} sq ft")
-        st.write(f"**Unauthorized Built-up:** :red[{rec['unauthorized_builtup_sqft']:,.1f} sq ft]")
+        with c_i2:
+            st.markdown("##### 🛰️ 2D & 3D Volumetric Metrology")
+            st.write(f"**Sanctioned Floors:** {rec['sanctioned_floors']}")
+            is_violation = bool(rec.get('vertical_violation_flag', False))
+            st.write(f"**Actual Floors (3DGS):** :red[{rec['actual_floors']}]" if is_violation else f"**Actual Floors (3DGS):** {rec['actual_floors']}")
+            st.write(f"**Detected Roof Height:** {rec['estimated_height_m']} meters")
+            st.write(f"**Permitted Built-up:** {rec['sanctioned_builtup_sqft']:,.1f} sq ft")
+            st.write(f"**Actual Built-up:** {rec['actual_builtup_sqft']:,.1f} sq ft")
+            st.write(f"**Unauthorized Built-up:** :red[{rec['unauthorized_builtup_sqft']:,.1f} sq ft]")
 
-    with c_i3:
-        st.markdown("##### 💰 Statutory Tax & 25% Surcharge")
-        st.write(f"**Base Unit Rate:** ₹{rec['base_rate_sqft_inr']} / sq ft")
-        st.write(f"**Standard Property Tax:** ₹{rec['base_tax_inr']:,.2f}")
-        st.write(f"**25% Violation Surcharge:** :red[₹{rec['penalty_surcharge_inr']:,.2f}]")
-        st.write(f"**Total Demand Payable:** :red[**₹{rec['total_tax_demand_inr']:,.2f}**]")
-        st.write(f"**Audit Compliance Tier:** `{rec['compliance_tier']}`")
+        with c_i3:
+            st.markdown("##### 💰 Statutory Tax & 25% Surcharge")
+            st.write(f"**Base Unit Rate:** ₹{rec['base_rate_sqft_inr']} / sq ft")
+            st.write(f"**Standard Property Tax:** ₹{rec['base_tax_inr']:,.2f}")
+            st.write(f"**25% Violation Surcharge:** :red[₹{rec['penalty_surcharge_inr']:,.2f}]")
+            st.write(f"**Total Demand Payable:** :red[**₹{rec['total_tax_demand_inr']:,.2f}**]")
+            st.write(f"**Audit Compliance Tier:** `{rec['compliance_tier']}`")
 
-    st.markdown("---")
-    st.markdown("##### 🧭 Official Four-Side Legal Boundaries & Directions")
-    n_bound = strip_direction_prefix(rec.get("north_boundary", rec.get("north_hadulu", "N/A")))
-    s_bound = strip_direction_prefix(rec.get("south_boundary", rec.get("south_hadulu", "N/A")))
-    e_bound = strip_direction_prefix(rec.get("east_boundary", rec.get("east_hadulu", "N/A")))
-    w_bound = strip_direction_prefix(rec.get("west_boundary", rec.get("west_hadulu", "N/A")))
+        st.markdown("---")
+        st.markdown("##### 🧭 Official Four-Side Legal Boundaries & Directions")
+        n_bound = strip_direction_prefix(rec.get("north_boundary", rec.get("north_hadulu", "N/A")))
+        s_bound = strip_direction_prefix(rec.get("south_boundary", rec.get("south_hadulu", "N/A")))
+        e_bound = strip_direction_prefix(rec.get("east_boundary", rec.get("east_hadulu", "N/A")))
+        w_bound = strip_direction_prefix(rec.get("west_boundary", rec.get("west_hadulu", "N/A")))
 
-    st.markdown(f"""
-    <div class="boundary-box">
-        <span class="direction-title">Compass Directional Boundaries:</span><br/>
-        <b>⬆️ North Direction [N 0°]:</b> <i>{n_bound}</i><br/>
-        <b>⬇️ South Direction [S 180°]:</b> <i>{s_bound}</i><br/>
-        <b>➡️ East Direction [E 90°]:</b> <i>{e_bound}</i><br/>
-        <b>⬅️ West Direction [W 270°]:</b> <i>{w_bound}</i>
-    </div>
-    """, unsafe_allow_html=True)
-    st.markdown(f"**Fencing / Boundary Status:** `{rec['fencing_status']}`")
+        st.markdown(f"""
+        <div class="boundary-box">
+            <span class="direction-title">Compass Directional Boundaries:</span><br/>
+            <b>⬆️ North Direction [N 0°]:</b> <i>{n_bound}</i><br/>
+            <b>⬇️ South Direction [S 180°]:</b> <i>{s_bound}</i><br/>
+            <b>➡️ East Direction [E 90°]:</b> <i>{e_bound}</i><br/>
+            <b>⬅️ West Direction [W 270°]:</b> <i>{w_bound}</i>
+        </div>
+        """, unsafe_allow_html=True)
+        st.markdown(f"**Fencing / Boundary Status:** `{rec['fencing_status']}`")
 
-    st.markdown("---")
-    btn1, btn2, btn3 = st.columns(3)
-    with btn1:
-        st.link_button("🌐 Open MeeBhoomi Land Records", "https://meebhoomi.ap.gov.in/VAdangal/Index")
-    with btn2:
-        st.link_button("🗺️ Open APCRDA LPS GIS Portal", "https://gis.apcrda.org/lps/index.html")
-    with btn3:
-        pdf_path = ROOT_DIR / "data" / "audit_notices" / f"Notice_{rec['parcel_id']}.pdf"
-        if not pdf_path.exists():
-            from splattax_ai.tax_engine_and_forecaster import DemandNoticePDFGenerator
-            DemandNoticePDFGenerator.generate_notice_pdf(rec.to_dict(), pdf_path)
-        if pdf_path.exists():
-            with open(pdf_path, "rb") as f:
-                st.download_button(
-                    label=f"📥 Download Audit Demand Notice PDF ({rec['plot_no']})",
-                    data=f,
-                    file_name=f"APCRDA_TaxNotice_{rec['plot_no']}.pdf",
-                    mime="application/pdf"
-                )
+        st.markdown("---")
+        btn1, btn2, btn3 = st.columns(3)
+        with btn1:
+            st.link_button("🌐 Open MeeBhoomi Land Records", "https://meebhoomi.ap.gov.in/VAdangal/Index")
+        with btn2:
+            st.link_button("🗺️ Open APCRDA LPS GIS Portal", "https://gis.apcrda.org/lps/index.html")
+        with btn3:
+            pdf_path = ROOT_DIR / "data" / "audit_notices" / f"Notice_{rec['parcel_id']}.pdf"
+            if not pdf_path.exists():
+                from splattax_ai.tax_engine_and_forecaster import DemandNoticePDFGenerator
+                DemandNoticePDFGenerator.generate_notice_pdf(rec.to_dict(), pdf_path)
+            if pdf_path.exists():
+                with open(pdf_path, "rb") as f:
+                    st.download_button(
+                        label=f"📥 Download Audit Demand Notice PDF ({rec['plot_no']})",
+                        data=f,
+                        file_name=f"APCRDA_TaxNotice_{rec['plot_no']}.pdf",
+                        mime="application/pdf"
+                    )
 
 # ------------------------------------------------------------------------------
 # TAB 3: 5-YEAR REVENUE FORECAST (2026-2030)
 # ------------------------------------------------------------------------------
 with tab_forecast:
-    st.subheader("📈 Municipal Revenue Forecast (2026–2030)")
-    st.caption("Powered by XGBoost Machine Learning trained on Nelapadu zoning codes, built-up areas, and compliance enforcement rates.")
+    st.subheader("📈 APCRDA Municipal Revenue Forecast (2026–2030)")
+    st.caption("Powered by XGBoost Machine Learning trained across APCRDA zoning codes, built-up areas, and compliance enforcement rates.")
 
     if forecast_df is not None:
         c_f1, c_f2 = st.columns(2)
@@ -481,10 +592,10 @@ with tab_forecast:
 # ------------------------------------------------------------------------------
 with tab_blueprint:
     st.subheader("📜 Official APCRDA Blueprint & Survey Matrix")
-    st.markdown("Mapping reconstituted plots from **Nelapadu_Plot_Numbers00.pdf** to **MeeBhoomi Revenue Survey Numbers**:")
+    st.markdown("Mapping reconstituted LPS plots & regional corridors across the **APCRDA Capital Region** to **MeeBhoomi Revenue Survey Numbers**:")
 
-    matrix_df = parcels_gdf[[
-        "plot_no", "survey_no", "khata_no", "block_no", "owner_name", "zone",
+    matrix_df = filtered_parcels[[
+        "plot_no", "region_node", "mandal", "survey_no", "khata_no", "block_no", "owner_name", "zone",
         "registered_sqyds", "computed_sqyds", "sanctioned_floors", "actual_floors", "compliance_tier"
     ]].copy()
     st.dataframe(matrix_df)
