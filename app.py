@@ -132,11 +132,11 @@ EPSG_WGS84 = "EPSG:4326"
 EPSG_UTM44N = "EPSG:32644"
 
 
-@st.cache_data
+@st.cache_data(ttl=3600)
 def load_all_data():
-    # Always regenerate to ensure columns match latest schema
-    from splattax_ai.official_cadastre_and_hadulu import build_unified_splattax_dataset
-    build_unified_splattax_dataset()
+    if not MASTER_FILE.exists():
+        from splattax_ai.official_cadastre_and_hadulu import build_unified_splattax_dataset
+        build_unified_splattax_dataset()
 
     parcels_gdf = gpd.read_file(MASTER_FILE)
 
@@ -160,19 +160,36 @@ def load_all_data():
         if col not in parcels_gdf.columns:
             parcels_gdf[col] = default
 
+    # Compute UTM metrics and centroids once inside cache instead of every rerun
+    parcels_utm = parcels_gdf.to_crs(EPSG_UTM44N)
+    parcels_gdf["computed_sqyds"] = (parcels_utm.geometry.area * 1.19599).round(1)
+    parcels_gdf["perimeter_ft"] = (parcels_utm.geometry.length * 3.28084).round(1)
+    centroids_wgs84 = parcels_utm.geometry.centroid.to_crs(EPSG_WGS84)
+    parcels_gdf["centroid_lat"] = centroids_wgs84.y
+    parcels_gdf["centroid_lon"] = centroids_wgs84.x
+
+    # Precompute edge midpoints and lengths in feet for fast map rendering
+    edge_labels_map = {}
+    for idx, row in parcels_gdf.iterrows():
+        geom = row["geometry"]
+        utm_geom = parcels_utm.loc[idx, "geometry"]
+        if geom.geom_type == "Polygon":
+            coords = list(geom.exterior.coords)
+            utm_c = list(utm_geom.exterior.coords)
+            edges = []
+            for e_i in range(len(coords) - 1):
+                mid_x = (coords[e_i][0] + coords[e_i + 1][0]) / 2.0
+                mid_y = (coords[e_i][1] + coords[e_i + 1][1]) / 2.0
+                edge_ft = math.dist(utm_c[e_i], utm_c[e_i + 1]) * 3.28084
+                edges.append((mid_y, mid_x, round(edge_ft, 1)))
+            edge_labels_map[row["parcel_id"]] = edges
+
     blds_gdf = gpd.read_file(BLDS_FILE) if BLDS_FILE.exists() else None
     forecast_df = pd.read_csv(FORECAST_FILE) if FORECAST_FILE.exists() else None
-    return parcels_gdf, blds_gdf, forecast_df
+    return parcels_gdf, blds_gdf, forecast_df, edge_labels_map
 
 
-parcels_gdf, blds_gdf, forecast_df = load_all_data()
-
-parcels_utm = parcels_gdf.to_crs(EPSG_UTM44N)
-parcels_gdf["computed_sqyds"] = (parcels_utm.geometry.area * 1.19599).round(1)
-parcels_gdf["perimeter_ft"] = (parcels_utm.geometry.length * 3.28084).round(1)
-_centroids_wgs84 = parcels_utm.geometry.centroid.to_crs(EPSG_WGS84)
-parcels_gdf["centroid_lat"] = _centroids_wgs84.y
-parcels_gdf["centroid_lon"] = _centroids_wgs84.x
+parcels_gdf, blds_gdf, forecast_df, EDGE_LABELS_MAP = load_all_data()
 
 # Initialize map maximize/minimize state
 if "map_maximized" not in st.session_state:
@@ -313,7 +330,17 @@ with tab_map:
             st.session_state.map_maximized = not st.session_state.map_maximized
             st.rerun()
 
-    def render_apcrda_map(map_height: int):
+    @st.cache_data(max_entries=16, show_spinner=False)
+    def build_apcrda_map_html(
+        _region_filter: str,
+        _search_q: str,
+        _compliance_key: tuple,
+        _zone_key: tuple,
+        _show_satellite: bool,
+        _show_boundary_labels: bool,
+        _show_parcels: bool,
+        _show_buildings: bool,
+    ) -> str:
         m = folium.Map(location=[c_lat, c_lon], zoom_start=zoom, max_zoom=21, tiles=None)
 
         # Native Leaflet Fullscreen Maximize / Minimize control inside map
@@ -324,7 +351,7 @@ with tab_map:
             force_separate_button=True,
         ).add_to(m)
 
-        if show_satellite:
+        if _show_satellite:
             folium.TileLayer(
                 tiles="https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
                 attr="Google Satellite Hybrid",
@@ -337,7 +364,7 @@ with tab_map:
             folium.TileLayer("OpenStreetMap").add_to(m)
 
         # Regional Overview Hubs when viewing All APCRDA Region
-        if not filtered_parcels.empty and region_filter == "All APCRDA Region" and not search_q.strip():
+        if not filtered_parcels.empty and _region_filter == "All APCRDA Region" and not _search_q.strip():
             hub_group = folium.FeatureGroup(name="APCRDA Regional Hubs & LPS Nodes", show=True)
             for reg_name, grp in filtered_parcels.groupby("region_node"):
                 h_lat = float(grp["centroid_lat"].mean())
@@ -366,8 +393,8 @@ with tab_map:
                 ).add_to(hub_group)
             hub_group.add_to(m)
 
-        if show_parcels:
-            for idx, row in filtered_parcels.iterrows():
+        if _show_parcels:
+            for _, row in filtered_parcels.iterrows():
                 if row["parcel_id"] == "APCRDA-NEL-WB-1049":
                     folium.GeoJson(
                         row["geometry"],
@@ -420,8 +447,8 @@ with tab_map:
                     tooltip=f"{row['plot_no']} | {row.get('region_node', '')} | {row['computed_sqyds']} Sq.Yds"
                 ).add_to(m)
 
-                # Always show bold, color-coded boundary foot edge distances on visible plots
-                if show_boundary_labels:
+                # Always show bold, color-coded boundary foot edge distances using precomputed coordinates
+                if _show_boundary_labels:
                     if is_sel:
                         b_bg, b_fg, b_bd = "#E0F2FE", "#0C4A6E", "#0284C7"
                     elif tier == "RED_CRITICAL_DEVIATION":
@@ -431,12 +458,7 @@ with tab_map:
                     else:
                         b_bg, b_fg, b_bd = "#DCFCE7", "#14532D", "#16A34A"
 
-                    coords = list(row["geometry"].exterior.coords)
-                    utm_c = list(parcels_utm.loc[idx, "geometry"].exterior.coords)
-                    for e_i in range(len(coords) - 1):
-                        mid_x = (coords[e_i][0] + coords[e_i+1][0]) / 2.0
-                        mid_y = (coords[e_i][1] + coords[e_i+1][1]) / 2.0
-                        edge_ft = math.dist(utm_c[e_i], utm_c[e_i+1]) * 3.28084
+                    for mid_y, mid_x, edge_ft in EDGE_LABELS_MAP.get(row["parcel_id"], []):
                         folium.Marker(
                             [mid_y, mid_x],
                             icon=folium.DivIcon(
@@ -444,7 +466,7 @@ with tab_map:
                             )
                         ).add_to(m)
 
-        if show_buildings and blds_gdf is not None:
+        if _show_buildings and blds_gdf is not None:
             def b_style(f):
                 t = f["properties"].get("compliance_tier", "")
                 c = "#EF4444" if t == "RED_CRITICAL_DEVIATION" else ("#F59E0B" if t == "YELLOW_MODERATE_DEVIATION" else "#10B981")
@@ -457,10 +479,23 @@ with tab_map:
             ).add_to(m)
 
         if fit_target is not None:
-            m.fit_bounds(fit_target, padding=(30, 30), max_zoom=17 if region_filter != "All APCRDA Region" else 12)
+            m.fit_bounds(fit_target, padding=(30, 30), max_zoom=17 if _region_filter != "All APCRDA Region" else 12)
 
         folium.LayerControl().add_to(m)
-        st.iframe(m._repr_html_(), height=map_height, alt="SplatTax AI APCRDA Cadastral Satellite Map")
+        return m._repr_html_()
+
+    def render_apcrda_map(map_height: int):
+        map_html = build_apcrda_map_html(
+            region_filter,
+            search_q.strip(),
+            tuple(sorted(compliance_filter)),
+            tuple(sorted(zone_filter)),
+            show_satellite,
+            show_boundary_labels,
+            show_parcels,
+            show_buildings,
+        )
+        st.iframe(map_html, height=map_height, alt="SplatTax AI APCRDA Cadastral Satellite Map")
 
     legend_markdown = """
     * 🔴 **Red (Critical Violation):**
