@@ -235,8 +235,18 @@ with st.sidebar:
     )
 
     st.markdown("---")
-    st.markdown("### 🗺️ GIS Layers & Measurements")
-    show_satellite = st.checkbox("Google Satellite Hybrid Basemap", value=True)
+    st.markdown("### 🗺️ Live Satellite & GIS Layers")
+    basemap_choice = st.selectbox(
+        "Live Satellite Source (Free / No-GEE):",
+        options=[
+            "Google Satellite Hybrid (Live)",
+            "Live Sentinel-2 L2A (Latest Pass)",
+            "Esri World Imagery (Live)",
+            "OpenStreetMap (Live)",
+        ],
+        index=0,
+        help="Switch between live high-res Google/Esri aerial imagery and the latest live ESA Sentinel-2 pass (no GEE payment needed)."
+    )
     show_boundary_labels = st.checkbox("Show Boundary Lengths in Feet (ft)", value=True)
     show_parcels = st.checkbox("Show APCRDA Cadastral Boundaries", value=True)
     show_buildings = st.checkbox("Show 3D Assessed Buildings (3DGS)", value=True)
@@ -312,14 +322,26 @@ with tab_map:
         c_lat, c_lon, zoom = 16.4750, 80.5150, 11
         fit_target = None
 
+    @st.cache_data(ttl=3600, show_spinner=False)
+    def get_live_s2(lat_r: float, lon_r: float):
+        from splattax_ai.live_map_fetcher import fetch_latest_sentinel2_scene
+        return fetch_latest_sentinel2_scene(lat_r, lon_r)
+
+    s2_info = get_live_s2(round(c_lat, 2), round(c_lon, 2))
+    s2_badge = (
+        f"&nbsp;|&nbsp; <b style='color:#047857;'>🛰️ Live Sentinel-2:</b> <b>{s2_info['date']}</b> ({s2_info['cloud_cover_pct']}% cloud)"
+        if s2_info else "&nbsp;|&nbsp; <b style='color:#0369A1;'>🛰️ Live Satellite:</b> <b>Active</b>"
+    )
+    s2_tile_url = s2_info["tile_url"] if s2_info else ""
+
     ctrl_l, ctrl_r = st.columns([3.3, 1.0], vertical_alignment="center")
     with ctrl_l:
         st.markdown(
             f"""
             <div style="background:{DIR_THEME['background_css']}; color:{DIR_THEME['text_color']}; border:1px solid {DIR_THEME['border_outer']}; border-left:4px solid {DIR_THEME['border_accent']}; padding:8px 14px; border-radius:8px; font-family:'Times New Roman', Times, serif; font-size:14px;">
-                <b style="color:{DIR_THEME['title_color']};">🧭 Active View:</b> <i>{region_filter}</i> &nbsp;|&nbsp;
-                <b style="color:{DIR_THEME['title_color']};">Parcels:</b> <i>{len(filtered_parcels)}</i> &nbsp;|&nbsp;
-                <b style="color:{DIR_THEME['title_color']};">Center Coordinates:</b> <i>{c_lat:.4f}° N, {c_lon:.4f}° E (EPSG:4326)</i>
+                <b style="color:{DIR_THEME['title_color']};">🧭 Active View:</b> <b>{region_filter}</b> &nbsp;|&nbsp;
+                <b style="color:{DIR_THEME['title_color']};">Parcels:</b> <b>{len(filtered_parcels)}</b> &nbsp;|&nbsp;
+                <b style="color:{DIR_THEME['title_color']};">Center:</b> <b>{c_lat:.4f}° N, {c_lon:.4f}° E</b>{s2_badge}
             </div>
             """,
             unsafe_allow_html=True,
@@ -336,7 +358,8 @@ with tab_map:
         _search_q: str,
         _compliance_key: tuple,
         _zone_key: tuple,
-        _show_satellite: bool,
+        _basemap_choice: str,
+        _s2_tile_url: str,
         _show_boundary_labels: bool,
         _show_parcels: bool,
         _show_buildings: bool,
@@ -351,17 +374,45 @@ with tab_map:
             force_separate_button=True,
         ).add_to(m)
 
-        if _show_satellite:
+        # Free, live satellite & street basemaps (zero GEE payment needed)
+        folium.TileLayer(
+            tiles="https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+            attr="Google Satellite Hybrid",
+            name="Google Satellite Hybrid (Live)",
+            overlay=False,
+            control=True,
+            show=(_basemap_choice == "Google Satellite Hybrid (Live)"),
+            max_zoom=21
+        ).add_to(m)
+
+        if _s2_tile_url:
             folium.TileLayer(
-                tiles="https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
-                attr="Google Satellite Hybrid",
-                name="Google Satellite Hybrid",
+                tiles=_s2_tile_url,
+                attr="Microsoft Planetary Computer / ESA Sentinel-2 L2A",
+                name="Live Sentinel-2 L2A (Latest Pass)",
                 overlay=False,
                 control=True,
-                max_zoom=21
+                show=(_basemap_choice == "Live Sentinel-2 L2A (Latest Pass)"),
+                max_zoom=18
             ).add_to(m)
-        else:
-            folium.TileLayer("OpenStreetMap").add_to(m)
+
+        folium.TileLayer(
+            tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            attr="Esri World Imagery",
+            name="Esri World Imagery (Live)",
+            overlay=False,
+            control=True,
+            show=(_basemap_choice == "Esri World Imagery (Live)"),
+            max_zoom=20
+        ).add_to(m)
+
+        folium.TileLayer(
+            "OpenStreetMap",
+            name="OpenStreetMap (Live)",
+            overlay=False,
+            control=True,
+            show=(_basemap_choice == "OpenStreetMap (Live)"),
+        ).add_to(m)
 
         # Regional Overview Hubs when viewing All APCRDA Region
         if not filtered_parcels.empty and _region_filter == "All APCRDA Region" and not _search_q.strip():
@@ -490,7 +541,8 @@ with tab_map:
             search_q.strip(),
             tuple(sorted(compliance_filter)),
             tuple(sorted(zone_filter)),
-            show_satellite,
+            basemap_choice,
+            s2_tile_url,
             show_boundary_labels,
             show_parcels,
             show_buildings,
